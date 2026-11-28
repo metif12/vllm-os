@@ -72,12 +72,21 @@ pub fn has_avx2() bool {
 	}
 }
 
+// has_attn_simd gates only the attention kernels, so A/B timing can disable
+// them without turning off the (already measured) quantized matvec paths.
+pub fn has_attn_simd() bool {
+	if os.getenv('VLLM_NO_ATTN_SIMD') == '1' {
+		return false
+	}
+	return has_avx2()
+}
+
 // attention_scores_c writes probs[i] = scale * dot(q, K[i]) and returns the
 // max score. Falls back to the pure-V loop when the C kernel is unavailable.
 @[direct_array_access]
 pub fn attention_scores_c(q []f32, kd []f32, mut probs []f32, dim int, n int, scale f32) f32 {
 	$if prod {
-		if has_avx2() {
+		if has_attn_simd() {
 			return C.vllm_attention_scores_f32(q.data, kd.data, probs.data, dim, n, scale)
 		}
 	}
@@ -101,7 +110,7 @@ pub fn attention_scores_c(q []f32, kd []f32, mut probs []f32, dim int, n int, sc
 @[direct_array_access]
 pub fn attention_pv_c(probs []f32, vd []f32, mut out []f32, dim int, n int) {
 	$if prod {
-		if has_avx2() {
+		if has_attn_simd() {
 			C.vllm_attention_pv_f32(probs.data, vd.data, out.data, dim, n)
 			return
 		}
@@ -123,7 +132,7 @@ pub fn attention_pv_c(probs []f32, vd []f32, mut out []f32, dim int, n int) {
 @[direct_array_access]
 pub fn attention_scores_2range_c(q []f32, kd []f32, mut probs []f32, dim int, ns int, wstart int, n int, scale f32) f32 {
 	$if prod {
-		if has_avx2() {
+		if has_attn_simd() {
 			return C.vllm_attention_scores_2range_f32(q.data, kd.data, probs.data, dim, ns, wstart, n, scale)
 		}
 	}
@@ -162,7 +171,7 @@ pub fn attention_scores_2range_c(q []f32, kd []f32, mut probs []f32, dim int, ns
 @[direct_array_access]
 pub fn attention_pv_2range_c(probs []f32, vd []f32, mut out []f32, dim int, ns int, wstart int, n int) {
 	$if prod {
-		if has_avx2() {
+		if has_attn_simd() {
 			C.vllm_attention_pv_2range_f32(probs.data, vd.data, out.data, dim, ns, wstart, n)
 			return
 		}

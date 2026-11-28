@@ -37,7 +37,7 @@ fn main() {
 	println(m.cfg.hidden)
 	print('model_layers=')
 	println(m.cfg.layers)
-	probe := os.getenv('VLLM_PROBE')
+	mut probe := os.getenv('VLLM_PROBE')
 	if probe == '' {
 		probe = 'Hello world'
 	}

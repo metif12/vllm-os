@@ -169,10 +169,18 @@ How the wins happened, in order:
     same host as the header, `-prod`: full n=512 76.7 -> 26-30 us (~2.6x),
     full n=4096 586 -> 219-243 us (~2.5x); window n=512 38.4 -> 18.3 us
     (~2.1x), window n=4096 44.2 -> 17.2 us (~2.6x). Numbers are kernel
-    timings, not a tok/s claim; end-to-end re-measure pending.
-    Also fixed a pre-existing `infer_test.v` compile error (optional
-    helper used `!` without a Result return), so the full
-    `v -prod -cc gcc test src/infer` suite is now 18/18 green.
+    timings, not a tok/s claim. `VLLM_NO_ATTN_SIMD=1` disables just these
+    kernels (all quantized matvec paths stay active) for A/B timing. One
+    paired long-probe run on Qwen3-0.6B-Q4_0 (~700-token context, same host,
+    loaded box): decode best 107 ms with attention SIMD vs 194 ms with
+    `VLLM_NO_ATTN_SIMD=1` (~1.8x); prefill timings were too noisy on this
+    host to quote. At short ctx decode stays ~48-50 ms (attention is
+    negligible there), so the gain is long-context-specific.
+    Also fixed pre-existing compile errors in `infer_test.v` (optional
+    helper used `!` without a Result return) and `tools/forward_bench.v`
+    (`probe` declared immutable), so the full
+    `v -prod -cc gcc test src/infer` suite is now 18/18 green and the
+    forward probe builds again.
 
 `tools/quality_gates.v` (host-only, fixed 70-token `wiki-alt` probe on
 Qwen3-0.6B-Q4_0, loaded host): PPL **39.176** on both serial and threaded
