@@ -64,10 +64,7 @@ fn main() {
 		println('off')
 	}
 	mut sw := time.new_stopwatch()
-	for id in ids {
-		infer.embed_gather(blob, m.gguf, m.cfg.hidden, id, mut f.hidden) or { panic(err) }
-		f.decode_step() or { panic(err) }
-	}
+	f.prefill(ids, blob) or { panic(err) }
 	print('prefill_2tok_ms=')
 	println(sw.elapsed().milliseconds())
 	mut best := i64(9223372036854775807)

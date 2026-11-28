@@ -1,6 +1,8 @@
 module infer
 
 import math
+import os
+import sync
 
 // Phase-1b transformer forward (Qwen3-style decoder, GQA + QK-norm + RoPE).
 // Pure V, caller-owned buffers, no allocation inside the token loop:
@@ -239,8 +241,7 @@ pub fn f32_row(data []u8) []f32 {
 	n := data.len / 4
 	mut out := []f32{len: n}
 	for i in 0 .. n {
-		bits := u32(data[i * 4]) | (u32(data[i * 4 + 1]) << 8) | (u32(data[i * 4 + 2]) << 16) | (u32(data[
-			i * 4 + 3]) << 24)
+		bits := u32(data[i * 4]) | (u32(data[i * 4 + 1]) << 8) | (u32(data[i * 4 + 2]) << 16) | (u32(data[i * 4 + 3]) << 24)
 		out[i] = *unsafe { &f32(&bits) }
 	}
 	return out
@@ -371,8 +372,7 @@ pub fn (mut f ForwardCtx) decode_batch(mut b &BatchCtx, tokens []int) ! {
 					f.cfg.rms_norm_eps)
 			}
 			for kh in 0 .. nkv {
-				rope_in_place(mut b.q[t * q_rows + kh * gqa * hd..t * q_rows + (kh * gqa + 1) * hd], mut b.kk[
-					t * k_rows + kh * hd..t * k_rows + (kh + 1) * hd],
+				rope_in_place(mut b.q[t * q_rows + kh * gqa * hd..t * q_rows + (kh * gqa + 1) * hd], mut b.kk[t * k_rows + kh * hd..t * k_rows + (kh + 1) * hd],
 					b.cos_sin[t * hd..(t + 1) * hd], hd)
 				for g in 1 .. gqa {
 					rope_q_in_place(mut b.q[t * q_rows + (kh * gqa + g) * hd..t * q_rows +
@@ -388,10 +388,9 @@ pub fn (mut f ForwardCtx) decode_batch(mut b &BatchCtx, tokens []int) ! {
 			n := start_pos + t + 1
 			for qh in 0 .. nh {
 				kh := qh / gqa
-				attention_prefix(b.q[t * q_rows + qh * hd..t * q_rows + (qh + 1) * hd], &f.k_cache[
-					l * nkv + kh], &f.v_cache[l * nkv + kh], scale, n, mut
+				attention_prefix(b.q[t * q_rows + qh * hd..t * q_rows + (qh + 1) * hd], &f.k_cache[l * nkv + kh], &f.v_cache[l * nkv + kh], scale, n, mut
 					b.probs[t * f.cfg.ctx_cap..], mut b.attn[t * nh * vd + qh * vd..t * nh * vd +
-					(qh + 1) * vd])!
+						(qh + 1) * vd])!
 			}
 		}
 		q4_0_matmul_c(lt.o, b.attn, mut b.proj, k, h, nh * vd)
@@ -441,6 +440,34 @@ pub fn (mut f ForwardCtx) decode_batch(mut b &BatchCtx, tokens []int) ! {
 		f.logits[i] = b.logits[(k - 1) * f.logits.len + i]
 	}
 	f.pos += k
+}
+
+// compute_logits runs the final norm + tied output head for the token whose
+// embedding is already in f.hidden, leaving logits over the vocab. Shared by
+// decode_step and batched prefill so both paths use one head implementation.
+@[direct_array_access]
+fn (mut f ForwardCtx) compute_logits() ! {
+	h := f.cfg.hidden
+	onorm := f32_row(tensor_bytes(f.blob, f.gguf, 'output_norm.weight')!)
+	for i in 0 .. h {
+		f.normed[i] = f.hidden[i]
+	}
+	rmsnorm_in_place(mut f.normed, onorm, f.cfg.rms_norm_eps)
+	emb_info := f.gguf.find('token_embd.weight') or {
+		return error('gguf: missing token_embd.weight')
+	}
+	emb := tensor_bytes(f.blob, f.gguf, 'token_embd.weight')!
+	if emb_info.typ == .q6_k {
+		q6_k_matvec_parallel_pool(f.pool, emb, f.logits.len, h, f.normed, mut f.logits)
+	} else if emb_info.typ == .q4_k {
+		q4_k_matvec_parallel_pool(f.pool, emb, f.logits.len, h, f.normed, mut f.logits)
+	} else if emb_info.typ == .iq4_nl {
+		iq4_nl_matvec_parallel_pool(f.pool, emb, f.logits.len, h, f.normed, mut f.logits)
+	} else if emb_info.typ == .q2_0 {
+		q2_0_matvec_parallel_pool(f.pool, emb, f.logits.len, h, f.normed, mut f.logits)
+	} else {
+		i8_matvec(emb, f.logits.len, h, f.normed, mut f.logits)
+	}
 }
 
 // decode_step runs one full forward for the token already in hidden,
@@ -493,12 +520,9 @@ pub fn (mut f ForwardCtx) decode_step() ! {
 		for qh in 0 .. nh {
 			kh := qh / gqa
 			if f.attn_window > 0 {
-				attention_step_window(f.q[qh * hd..(qh + 1) * hd], &f.k_cache[l * nkv + kh], &f.v_cache[
-					l * nkv + kh], scale, f.attn_window, f.attn_sinks, mut f.probs, mut f.attn_out[qh * vd..(
-					qh + 1) * vd])!
+				attention_step_window(f.q[qh * hd..(qh + 1) * hd], &f.k_cache[l * nkv + kh], &f.v_cache[l * nkv + kh], scale, f.attn_window, f.attn_sinks, mut f.probs, mut f.attn_out[qh * vd..(qh + 1) * vd])!
 			} else {
-				attention_step(f.q[qh * hd..(qh + 1) * hd], &f.k_cache[l * nkv + kh], &f.v_cache[
-					l * nkv + kh], scale, mut f.probs, mut f.attn_out[qh * vd..(qh + 1) * vd])!
+				attention_step(f.q[qh * hd..(qh + 1) * hd], &f.k_cache[l * nkv + kh], &f.v_cache[l * nkv + kh], scale, mut f.probs, mut f.attn_out[qh * vd..(qh + 1) * vd])!
 			}
 		}
 		q4_0_matvec_c(lt.o, h, nh * vd, f.attn_out, mut f.proj)
@@ -528,28 +552,201 @@ pub fn (mut f ForwardCtx) decode_step() ! {
 		}
 	}
 	// vocab head (tied embeddings): final norm into scratch, then project.
-	// The head quant matches token_embd (Q6_K on Unsloth files).
-	onorm := f32_row(tensor_bytes(f.blob, f.gguf, 'output_norm.weight')!)
-	for i in 0 .. h {
-		f.normed[i] = f.hidden[i]
-	}
-	rmsnorm_in_place(mut f.normed, onorm, f.cfg.rms_norm_eps)
-	emb_info := f.gguf.find('token_embd.weight') or {
-		return error('gguf: missing token_embd.weight')
-	}
-	emb := tensor_bytes(f.blob, f.gguf, 'token_embd.weight')!
-	if emb_info.typ == .q6_k {
-		// Threaded row-block vocab head (serial fallback under
-		// freestanding / VLLM_THREADS=1 / small rows; the guest pins 1).
-		q6_k_matvec_parallel_pool(f.pool, emb, f.logits.len, h, f.normed, mut f.logits)
-	} else if emb_info.typ == .q4_k {
-		q4_k_matvec_parallel_pool(f.pool, emb, f.logits.len, h, f.normed, mut f.logits)
-	} else if emb_info.typ == .iq4_nl {
-		iq4_nl_matvec_parallel_pool(f.pool, emb, f.logits.len, h, f.normed, mut f.logits)
-	} else if emb_info.typ == .q2_0 {
-		q2_0_matvec_parallel_pool(f.pool, emb, f.logits.len, h, f.normed, mut f.logits)
-	} else {
-		i8_matvec(emb, f.logits.len, h, f.normed, mut f.logits)
-	}
+	f.compute_logits()!
 	f.pos++
+}
+
+const prefill_block_size = 8
+
+// prefill_batch_supported reports whether every weight consumed by the
+// batched layer loop is Q4_0 (Q4_1 only for ffn_down). Other quant types
+// keep the serial decode_step path; no batched kernel is guessed from a
+// tensor name.
+fn prefill_batch_supported(f &ForwardCtx) bool {
+	for l in 0 .. f.cfg.layers {
+		p := 'blk.${l}.'
+		for suffix in ['attn_q.weight', 'attn_k.weight', 'attn_v.weight', 'attn_o.weight',
+			'ffn_gate.weight', 'ffn_up.weight'] {
+			info := f.gguf.find(p + suffix) or { return false }
+			if info.typ != .q4_0 {
+				return false
+			}
+		}
+		down := f.gguf.find(p + 'ffn_down.weight') or { return false }
+		if down.typ != .q4_0 && down.typ != .q4_1 {
+			return false
+		}
+	}
+	return true
+}
+
+// prefill feeds the prompt tokens, leaving f.logits at the next position.
+// With VLLM_PREFILL_BATCH=1 and an all-Q4_0/Q4_1 layer stack it processes
+// blocks of 8 tokens through the shared-weight batched matvec kernels;
+// otherwise it uses one decode_step per token. Attention and RoPE stay
+// sequential (causal positions are unchanged); only the weight-bound
+// projections are shared across the block.
+pub fn (mut f ForwardCtx) prefill(ids []int, blob []u8) ! {
+	batch := os.getenv('VLLM_PREFILL_BATCH') == '1' && prefill_batch_supported(f) && ids.len > 1
+	if !batch {
+		for id in ids {
+			embed_gather(blob, f.gguf, f.cfg.hidden, id, mut f.hidden)!
+			f.decode_step()!
+		}
+		return
+	}
+	for start := 0; start < ids.len; start += prefill_block_size {
+		mut end := start + prefill_block_size
+		if end > ids.len {
+			end = ids.len
+		}
+		f.prefill_block(ids[start..end], blob)!
+	}
+}
+
+// prefill_block runs one batched block. Buffers are allocated per block
+// (prefill happens once per request, not in the decode hot loop).
+@[direct_array_access]
+fn (mut f ForwardCtx) prefill_block(ids []int, blob []u8) ! {
+	k := ids.len
+	h := f.cfg.hidden
+	nh := f.cfg.heads_q
+	nkv := f.cfg.heads_kv
+	hd := f.cfg.head_dim
+	vd := f.cfg.v_dim
+	inter := f.cfg.intermediate
+	scale := f32(1.0 / math.sqrt(f64(hd)))
+	rows_q := nh * hd
+	rows_k := nkv * hd
+	rows_v := nkv * vd
+	mut hidden_b := []f32{len: k * h}
+	mut normed_b := []f32{len: k * h}
+	mut q_b := []f32{len: k * rows_q}
+	mut k_b := []f32{len: k * rows_k}
+	mut v_b := []f32{len: k * rows_v}
+	mut attn_b := []f32{len: k * rows_v}
+	mut proj_b := []f32{len: k * h}
+	mut gate_b := []f32{len: k * inter}
+	mut up_b := []f32{len: k * inter}
+	mut down_b := []f32{len: k * h}
+	for t, id in ids {
+		embed_gather(blob, f.gguf, h, id, mut hidden_b[t * h..(t + 1) * h])!
+	}
+	for l in 0 .. f.cfg.layers {
+		lt := f.layer_tensors(l)!
+		for t in 0 .. k {
+			hn := t * h
+			for i in 0 .. h {
+				f.normed[i] = hidden_b[hn + i]
+			}
+			rmsnorm_in_place(mut f.normed, lt.an, f.cfg.rms_norm_eps)
+			for i in 0 .. h {
+				normed_b[hn + i] = f.normed[i]
+			}
+		}
+		if f.pool != unsafe { nil } {
+			mut wg := sync.WaitGroup{}
+			wg.add(3)
+			spawn fn [lt, normed_b, mut q_b, k, rows_q, h, mut wg] () {
+				q4_0_matmul_c(lt.q, normed_b, mut q_b, k, rows_q, h)
+				wg.done()
+			}()
+			spawn fn [lt, normed_b, mut k_b, k, rows_k, h, mut wg] () {
+				q4_0_matmul_c(lt.k, normed_b, mut k_b, k, rows_k, h)
+				wg.done()
+			}()
+			spawn fn [lt, normed_b, mut v_b, k, rows_v, h, mut wg] () {
+				q4_0_matmul_c(lt.v, normed_b, mut v_b, k, rows_v, h)
+				wg.done()
+			}()
+			wg.wait()
+		} else {
+			q4_0_matmul_c(lt.q, normed_b, mut q_b, k, rows_q, h)
+			q4_0_matmul_c(lt.k, normed_b, mut k_b, k, rows_k, h)
+			q4_0_matmul_c(lt.v, normed_b, mut v_b, k, rows_v, h)
+		}
+		gqa := nh / nkv
+		for t in 0 .. k {
+			for qh in 0 .. nh {
+				rmsnorm_in_place(mut q_b[t * rows_q + qh * hd..t * rows_q + (qh + 1) * hd], lt.qn,
+					f.cfg.rms_norm_eps)
+			}
+			for kh in 0 .. nkv {
+				rmsnorm_in_place(mut k_b[t * rows_k + kh * hd..t * rows_k + (kh + 1) * hd], lt.kn,
+					f.cfg.rms_norm_eps)
+			}
+			rope_table(mut f.cos_sin, f.pos + t, hd, f.cfg.rope_theta)
+			for kh in 0 .. nkv {
+				rope_in_place(mut q_b[t * rows_q + kh * gqa * hd..t * rows_q + (kh * gqa + 1) * hd],
+					mut k_b[t * rows_k + kh * hd..t * rows_k + (kh + 1) * hd], f.cos_sin, hd)
+				for g in 1 .. gqa {
+					rope_q_in_place(mut q_b[t * rows_q + (kh * gqa + g) * hd..t * rows_q + (kh * gqa + g + 1) * hd],
+						f.cos_sin, hd)
+				}
+				f.k_cache[l * nkv + kh].append(k_b[t * rows_k + kh * hd..t * rows_k + (kh + 1) * hd])!
+				f.v_cache[l * nkv + kh].append(v_b[t * rows_v + kh * vd..t * rows_v + (kh + 1) * vd])!
+			}
+			for qh in 0 .. nh {
+				kh := qh / gqa
+				if f.attn_window > 0 {
+					attention_step_window(q_b[t * rows_q + qh * hd..t * rows_q + (qh + 1) * hd], &f.k_cache[l * nkv + kh], &f.v_cache[l * nkv + kh], scale, f.attn_window, f.attn_sinks, mut
+						f.probs, mut attn_b[t * rows_v + qh * vd..t * rows_v + (qh + 1) * vd])!
+				} else {
+					attention_step(q_b[t * rows_q + qh * hd..t * rows_q + (qh + 1) * hd], &f.k_cache[l * nkv + kh], &f.v_cache[l * nkv + kh], scale, mut f.probs, mut attn_b[t * rows_v + qh * vd..t * rows_v + (qh + 1) * vd])!
+				}
+			}
+		}
+		q4_0_matmul_c(lt.o, attn_b, mut proj_b, k, h, rows_v)
+		for t in 0 .. k {
+			hn := t * h
+			for i in 0 .. h {
+				hidden_b[hn + i] += proj_b[hn + i]
+				f.normed[i] = hidden_b[hn + i]
+			}
+			rmsnorm_in_place(mut f.normed, lt.fn_, f.cfg.rms_norm_eps)
+			for i in 0 .. h {
+				normed_b[hn + i] = f.normed[i]
+			}
+		}
+		if f.pool != unsafe { nil } {
+			mut wg := sync.WaitGroup{}
+			wg.add(2)
+			spawn fn [lt, normed_b, mut gate_b, k, inter, h, mut wg] () {
+				q4_0_matmul_c(lt.gate, normed_b, mut gate_b, k, inter, h)
+				wg.done()
+			}()
+			spawn fn [lt, normed_b, mut up_b, k, inter, h, mut wg] () {
+				q4_0_matmul_c(lt.up, normed_b, mut up_b, k, inter, h)
+				wg.done()
+			}()
+			wg.wait()
+		} else {
+			q4_0_matmul_c(lt.gate, normed_b, mut gate_b, k, inter, h)
+			q4_0_matmul_c(lt.up, normed_b, mut up_b, k, inter, h)
+		}
+		for t in 0 .. k {
+			off := t * inter
+			silu_in_place(mut gate_b[off..off + inter])
+			for i in 0 .. inter {
+				up_b[off + i] *= gate_b[off + i]
+			}
+		}
+		if lt.down_typ == .q4_1 {
+			q4_1_matmul_c(lt.down, up_b, mut down_b, k, h, inter)
+		} else {
+			q4_0_matmul_c(lt.down, up_b, mut down_b, k, h, inter)
+		}
+		for t in 0 .. k {
+			hn := t * h
+			for i in 0 .. h {
+				hidden_b[hn + i] += down_b[hn + i]
+			}
+		}
+	}
+	last := (k - 1) * h
+	for i in 0 .. h {
+		f.hidden[i] = hidden_b[last + i]
+	}
+	f.compute_logits()!
+	f.pos += k
 }

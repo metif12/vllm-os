@@ -181,6 +181,16 @@ How the wins happened, in order:
     (`probe` declared immutable), so the full
     `v -prod -cc gcc test src/infer` suite is now 18/18 green and the
     forward probe builds again.
+17. **Batched prefill** (`VLLM_PREFILL_BATCH=1`, opt-in, 2026-11-29): prompt
+    tokens are fed in blocks of 8 through the shared-weight Q4_0 batched
+    matvec kernels, with q/k/v and gate/up projections forked across the
+    worker pool (the serial path is unchanged). Unsupported layer quant
+    types fall back to `decode_step`. Attention/RoPE stay sequential, so
+    causal positions and greedy tokens are unchanged. Paired
+    `tools/forward_bench.v` runs on Qwen3-0.6B-Q4_0 (~140-token probe,
+    loaded host): prefill 15.8 -> 13.3 s and 26.7 -> 17.7 s (1.2-1.5x).
+    Short prompts stay ~2-3 ms either way. `tools/infer_smoke.v` token ids
+    match the serial path for short and multi-block prompts.
 
 `tools/quality_gates.v` (host-only, fixed 70-token `wiki-alt` probe on
 Qwen3-0.6B-Q4_0, loaded host): PPL **39.176** on both serial and threaded
