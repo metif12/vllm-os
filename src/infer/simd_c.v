@@ -47,6 +47,8 @@ $if prod {
 	fn C.vllm_q4_1_matmul_f32(data &u8, xs &f32, outs &f32, k int, rows int, cols int)
 	fn C.vllm_q6_k_matmul_f32(data &u8, xs &f32, outs &f32, k int, rows int, cols int)
 	fn C.vllm_dot_f32(a &f32, b &f32, n int) f32
+	fn C.vllm_attention_scores_f32(q &f32, kd &f32, probs &f32, dim int, n int, scale f32) f32
+	fn C.vllm_attention_pv_f32(probs &f32, vd &f32, out &f32, dim int, n int)
 	fn C.vllm_softmax_scaled_fast_f32(xs &f32, n int, scale f32)
 }
 
@@ -65,6 +67,52 @@ pub fn has_avx2() bool {
 		}
 	} $else {
 		return false
+	}
+}
+
+// attention_scores_c writes probs[i] = scale * dot(q, K[i]) and returns the
+// max score. Falls back to the pure-V loop when the C kernel is unavailable.
+@[direct_array_access]
+pub fn attention_scores_c(q []f32, kd []f32, mut probs []f32, dim int, n int, scale f32) f32 {
+	$if prod {
+		if has_avx2() {
+			return C.vllm_attention_scores_f32(q.data, kd.data, probs.data, dim, n, scale)
+		}
+	}
+	mut m := f32(-1e30)
+	for i in 0 .. n {
+		base := i * dim
+		mut s := f32(0)
+		for d in 0 .. dim {
+			s += q[d] * kd[base + d]
+		}
+		s *= scale
+		probs[i] = s
+		if s > m {
+			m = s
+		}
+	}
+	return m
+}
+
+// attention_pv_c computes out = P*V via the C kernel, or the pure-V loop.
+@[direct_array_access]
+pub fn attention_pv_c(probs []f32, vd []f32, mut out []f32, dim int, n int) {
+	$if prod {
+		if has_avx2() {
+			C.vllm_attention_pv_f32(probs.data, vd.data, out.data, dim, n)
+			return
+		}
+	}
+	for d in 0 .. dim {
+		out[d] = 0
+	}
+	for i in 0 .. n {
+		base := i * dim
+		pi := probs[i]
+		for d in 0 .. dim {
+			out[d] += pi * vd[base + d]
+		}
 	}
 }
 

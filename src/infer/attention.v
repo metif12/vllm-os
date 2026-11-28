@@ -93,20 +93,7 @@ pub fn attention_prefix(q []f32, k &KVCache, v &KVCache, scale f32, n int, mut p
 	if q.len != k.dim || out.len != v.dim {
 		return error('attention_prefix: dim mismatch')
 	}
-	mut m := f32(-1e30)
-	kd := k.data
-	for i in 0 .. n {
-		base := i * k.dim
-		mut s := f32(0)
-		for d in 0 .. q.len {
-			s += q[d] * kd[base + d]
-		}
-		s *= scale
-		probs[i] = s
-		if s > m {
-			m = s
-		}
-	}
+	m := attention_scores_c(q, k.data, mut probs, k.dim, n, scale)
 	mut s := f32(0)
 	for i in 0 .. n {
 		e := f32(math.exp(f64(probs[i] - m)))
@@ -117,17 +104,7 @@ pub fn attention_prefix(q []f32, k &KVCache, v &KVCache, scale f32, n int, mut p
 	for i in 0 .. n {
 		probs[i] *= inv
 	}
-	vd := v.data
-	for d in 0 .. out.len {
-		out[d] = 0
-	}
-	for i in 0 .. n {
-		base := i * v.dim
-		pi := probs[i]
-		for d in 0 .. out.len {
-			out[d] += pi * vd[base + d]
-		}
-	}
+	attention_pv_c(probs, v.data, mut out, v.dim, n)
 }
 
 // attention_step_window computes one head over a sliding window plus
@@ -243,20 +220,7 @@ pub fn attention_step(q []f32, k &KVCache, v &KVCache, scale f32, mut probs []f3
 	// Direct flat indexing (not k.row(i) per row): one validation above,
 	// then no per-row slice construction or error unwrap inside the
 	// per-token loop — at 4k ctx that was 8k slice+check pairs per head.
-	mut m := f32(-1e30)
-	kd := k.data
-	for i in 0 .. n {
-		base := i * k.dim
-		mut s := f32(0)
-		for d in 0 .. q.len {
-			s += q[d] * kd[base + d]
-		}
-		s *= scale
-		probs[i] = s
-		if s > m {
-			m = s
-		}
-	}
+	m := attention_scores_c(q, k.data, mut probs, k.dim, n, scale)
 	// softmax in place over probs[0..n] (exact exp: scores gate quality).
 	mut s := f32(0)
 	for i in 0 .. n {
@@ -269,15 +233,5 @@ pub fn attention_step(q []f32, k &KVCache, v &KVCache, scale f32, mut probs []f3
 		probs[i] *= inv
 	}
 	// out = P * V (flat access, same order as the reference loop).
-	vd := v.data
-	for d in 0 .. out.len {
-		out[d] = 0
-	}
-	for i in 0 .. n {
-		base := i * v.dim
-		pi := probs[i]
-		for d in 0 .. out.len {
-			out[d] += pi * vd[base + d]
-		}
-	}
+	attention_pv_c(probs, v.data, mut out, v.dim, n)
 }

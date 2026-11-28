@@ -96,6 +96,15 @@ void vllm_q4_1_matmul_f32(const unsigned char *data, const float *xs, float *out
 void vllm_q6_k_matmul_f32(const unsigned char *data, const float *xs, float *outs, int k,
 	int rows, int cols);
 
+// Attention score row: probs[i] = scale * dot(q, K[i]) for i in 0..n-1,
+// K row-major [n x dim]. Returns the max score (for the softmax that follows).
+float vllm_attention_scores_f32(const float *q, const float *kd, float *probs, int dim, int n,
+	float scale);
+
+// Attention value mix: out[d] = sum_i probs[i] * V[i][d], V row-major
+// [n x dim]. Caller owns out and must zero it (this kernel zeroes it).
+void vllm_attention_pv_f32(const float *probs, const float *vd, float *out, int dim, int n);
+
 // Plain dot product over n elems.
 float vllm_dot_f32(const float *a, const float *b, int n);
 

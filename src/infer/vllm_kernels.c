@@ -190,7 +190,113 @@ static VLLM_AVX2_FN float q6_k_half_dot_avx2(const unsigned char *ql, const unsi
 	v = _mm_add_ss(v, _mm_shuffle_ps(v, v, 1));
 	return _mm_cvtss_f32(v);
 }
+
+// Attention score rows with four AVX2 accumulators, one horizontal sum per
+// row. FMA reassociation is the same class already accepted for the Q4 row
+// kernels; the exact softmax stays in V (no libm in this freestanding TU).
+static VLLM_AVX2_FN float attention_scores_avx2(const float *q, const float *kd, float *probs,
+	int dim, int n, float scale) {
+	float m = -1e30f;
+	for (int i = 0; i < n; i++) {
+		const float *row = kd + (size_t)i * (size_t)dim;
+		__m256 a0 = _mm256_setzero_ps();
+		__m256 a1 = _mm256_setzero_ps();
+		__m256 a2 = _mm256_setzero_ps();
+		__m256 a3 = _mm256_setzero_ps();
+		int d = 0;
+		int lim = dim & ~31;
+		for (; d < lim; d += 32) {
+			a0 = _mm256_fmadd_ps(_mm256_loadu_ps(q + d), _mm256_loadu_ps(row + d), a0);
+			a1 = _mm256_fmadd_ps(_mm256_loadu_ps(q + d + 8), _mm256_loadu_ps(row + d + 8), a1);
+			a2 = _mm256_fmadd_ps(_mm256_loadu_ps(q + d + 16), _mm256_loadu_ps(row + d + 16), a2);
+			a3 = _mm256_fmadd_ps(_mm256_loadu_ps(q + d + 24), _mm256_loadu_ps(row + d + 24), a3);
+		}
+		__m256 s = _mm256_add_ps(_mm256_add_ps(a0, a1), _mm256_add_ps(a2, a3));
+		__m128 hi = _mm256_extractf128_ps(s, 1);
+		__m128 lo = _mm256_castps256_ps128(s);
+		__m128 v = _mm_add_ps(lo, hi);
+		v = _mm_add_ps(v, _mm_movehl_ps(v, v));
+		v = _mm_add_ss(v, _mm_shuffle_ps(v, v, 1));
+		float total = _mm_cvtss_f32(v);
+		for (; d < dim; d++) {
+			total += q[d] * row[d];
+		}
+		float score = total * scale;
+		probs[i] = score;
+		if (score > m) {
+			m = score;
+		}
+	}
+	return m;
+}
+
+// out = P*V with 16 output lanes per inner loop, one accumulator pair per
+// 16-lane slab. probs is hot in L1; V rows are strided but each row touches
+// only 64 bytes per slab, which keeps the working set small at long ctx.
+static VLLM_AVX2_FN void attention_pv_avx2(const float *probs, const float *vd, float *out,
+	int dim, int n) {
+	int d = 0;
+	int lim = dim & ~15;
+	for (; d < lim; d += 16) {
+		__m256 acc0 = _mm256_setzero_ps();
+		__m256 acc1 = _mm256_setzero_ps();
+		for (int i = 0; i < n; i++) {
+			__m256 p = _mm256_set1_ps(probs[i]);
+			const float *row = vd + (size_t)i * (size_t)dim + d;
+			acc0 = _mm256_fmadd_ps(p, _mm256_loadu_ps(row), acc0);
+			acc1 = _mm256_fmadd_ps(p, _mm256_loadu_ps(row + 8), acc1);
+		}
+		_mm256_storeu_ps(out + d, acc0);
+		_mm256_storeu_ps(out + d + 8, acc1);
+	}
+	for (; d < dim; d++) {
+		float total = 0.0f;
+		for (int i = 0; i < n; i++) {
+			total += probs[i] * vd[(size_t)i * (size_t)dim + d];
+		}
+		out[d] = total;
+	}
+}
 #endif
+
+float vllm_attention_scores_f32(const float *q, const float *kd, float *probs, int dim, int n,
+	float scale) {
+#if VLLM_HAVE_SIMD
+	if (__builtin_cpu_supports("avx2") && __builtin_cpu_supports("fma")) {
+		return attention_scores_avx2(q, kd, probs, dim, n, scale);
+	}
+#endif
+	float m = -1e30f;
+	for (int i = 0; i < n; i++) {
+		const float *row = kd + (size_t)i * (size_t)dim;
+		float total = 0.0f;
+		for (int d = 0; d < dim; d++) {
+			total += q[d] * row[d];
+		}
+		float score = total * scale;
+		probs[i] = score;
+		if (score > m) {
+			m = score;
+		}
+	}
+	return m;
+}
+
+void vllm_attention_pv_f32(const float *probs, const float *vd, float *out, int dim, int n) {
+#if VLLM_HAVE_SIMD
+	if (__builtin_cpu_supports("avx2") && __builtin_cpu_supports("fma")) {
+		attention_pv_avx2(probs, vd, out, dim, n);
+		return;
+	}
+#endif
+	for (int d = 0; d < dim; d++) {
+		float total = 0.0f;
+		for (int i = 0; i < n; i++) {
+			total += probs[i] * vd[(size_t)i * (size_t)dim + d];
+		}
+		out[d] = total;
+	}
+}
 
 void vllm_matvec_f32(const float *w, const float *x, float *out, int rows, int cols) {
 #if VLLM_HAVE_SIMD
