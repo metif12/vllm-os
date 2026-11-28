@@ -135,35 +135,8 @@ pub fn attention_step_window(q []f32, k &KVCache, v &KVCache, scale f32, window 
 	if probs.len < need {
 		return error('attention_window: probs holds ${probs.len}, need ${need}')
 	}
-	kd := k.data
-	mut m := f32(-1e30)
-	mut cnt := 0
-	for i in 0 .. ns {
-		base := i * k.dim
-		mut score := f32(0)
-		for d in 0 .. q.len {
-			score += q[d] * kd[base + d]
-		}
-		score *= scale
-		probs[cnt] = score
-		if score > m {
-			m = score
-		}
-		cnt++
-	}
-	for i in wstart .. n {
-		base := i * k.dim
-		mut score := f32(0)
-		for d in 0 .. q.len {
-			score += q[d] * kd[base + d]
-		}
-		score *= scale
-		probs[cnt] = score
-		if score > m {
-			m = score
-		}
-		cnt++
-	}
+	cnt := need
+	m := attention_scores_2range_c(q, k.data, mut probs, k.dim, ns, wstart, n, scale)
 	mut s := f32(0)
 	for i in 0 .. cnt {
 		e := f32(math.exp(f64(probs[i] - m)))
@@ -174,27 +147,7 @@ pub fn attention_step_window(q []f32, k &KVCache, v &KVCache, scale f32, window 
 	for i in 0 .. cnt {
 		probs[i] *= inv
 	}
-	vd := v.data
-	for d in 0 .. out.len {
-		out[d] = 0
-	}
-	mut p := 0
-	for i in 0 .. ns {
-		base := i * v.dim
-		pi := probs[p]
-		p++
-		for d in 0 .. out.len {
-			out[d] += pi * vd[base + d]
-		}
-	}
-	for i in wstart .. n {
-		base := i * v.dim
-		pi := probs[p]
-		p++
-		for d in 0 .. out.len {
-			out[d] += pi * vd[base + d]
-		}
-	}
+	attention_pv_2range_c(probs, v.data, mut out, v.dim, ns, wstart, n)
 }
 
 // attention_step computes one query head output against full caches:

@@ -234,12 +234,12 @@ static VLLM_AVX2_FN float attention_scores_avx2(const float *q, const float *kd,
 // 16-lane slab. probs is hot in L1; V rows are strided but each row touches
 // only 64 bytes per slab, which keeps the working set small at long ctx.
 static VLLM_AVX2_FN void attention_pv_avx2(const float *probs, const float *vd, float *out,
-	int dim, int n) {
+	int dim, int n, int accumulate) {
 	int d = 0;
 	int lim = dim & ~15;
 	for (; d < lim; d += 16) {
-		__m256 acc0 = _mm256_setzero_ps();
-		__m256 acc1 = _mm256_setzero_ps();
+		__m256 acc0 = accumulate ? _mm256_loadu_ps(out + d) : _mm256_setzero_ps();
+		__m256 acc1 = accumulate ? _mm256_loadu_ps(out + d + 8) : _mm256_setzero_ps();
 		for (int i = 0; i < n; i++) {
 			__m256 p = _mm256_set1_ps(probs[i]);
 			const float *row = vd + (size_t)i * (size_t)dim + d;
@@ -250,7 +250,7 @@ static VLLM_AVX2_FN void attention_pv_avx2(const float *probs, const float *vd, 
 		_mm256_storeu_ps(out + d + 8, acc1);
 	}
 	for (; d < dim; d++) {
-		float total = 0.0f;
+		float total = accumulate ? out[d] : 0.0f;
 		for (int i = 0; i < n; i++) {
 			total += probs[i] * vd[(size_t)i * (size_t)dim + d];
 		}
@@ -285,7 +285,7 @@ float vllm_attention_scores_f32(const float *q, const float *kd, float *probs, i
 void vllm_attention_pv_f32(const float *probs, const float *vd, float *out, int dim, int n) {
 #if VLLM_HAVE_SIMD
 	if (__builtin_cpu_supports("avx2") && __builtin_cpu_supports("fma")) {
-		attention_pv_avx2(probs, vd, out, dim, n);
+		attention_pv_avx2(probs, vd, out, dim, n, 0);
 		return;
 	}
 #endif
@@ -293,6 +293,35 @@ void vllm_attention_pv_f32(const float *probs, const float *vd, float *out, int 
 		float total = 0.0f;
 		for (int i = 0; i < n; i++) {
 			total += probs[i] * vd[(size_t)i * (size_t)dim + d];
+		}
+		out[d] = total;
+	}
+}
+
+// Sink + window variants: probs is [ns + (n - wstart)] with sinks first.
+// Both ranges are contiguous in K/V, so the same kernels run twice; the
+// second PV call accumulates into out.
+float vllm_attention_scores_2range_f32(const float *q, const float *kd, float *probs, int dim,
+	int ns, int wstart, int n, float scale) {
+	float m1 = vllm_attention_scores_f32(q, kd, probs, dim, ns, scale);
+	float m2 = vllm_attention_scores_f32(q, kd + (size_t)wstart * (size_t)dim, probs + ns, dim,
+		n - wstart, scale);
+	return m1 > m2 ? m1 : m2;
+}
+
+void vllm_attention_pv_2range_f32(const float *probs, const float *vd, float *out, int dim,
+	int ns, int wstart, int n) {
+	vllm_attention_pv_f32(probs, vd, out, dim, ns);
+#if VLLM_HAVE_SIMD
+	if (__builtin_cpu_supports("avx2") && __builtin_cpu_supports("fma")) {
+		attention_pv_avx2(probs + ns, vd + (size_t)wstart * (size_t)dim, out, dim, n - wstart, 1);
+		return;
+	}
+#endif
+	for (int d = 0; d < dim; d++) {
+		float total = out[d];
+		for (int i = wstart; i < n; i++) {
+			total += probs[ns + (i - wstart)] * vd[(size_t)i * (size_t)dim + d];
 		}
 		out[d] = total;
 	}

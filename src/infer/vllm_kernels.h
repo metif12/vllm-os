@@ -105,6 +105,12 @@ float vllm_attention_scores_f32(const float *q, const float *kd, float *probs, i
 // [n x dim]. Caller owns out and must zero it (this kernel zeroes it).
 void vllm_attention_pv_f32(const float *probs, const float *vd, float *out, int dim, int n);
 
+// Sink + window forms: sinks are KV rows [0..ns), window rows [wstart..n).
+float vllm_attention_scores_2range_f32(const float *q, const float *kd, float *probs, int dim,
+	int ns, int wstart, int n, float scale);
+void vllm_attention_pv_2range_f32(const float *probs, const float *vd, float *out, int dim,
+	int ns, int wstart, int n);
+
 // Plain dot product over n elems.
 float vllm_dot_f32(const float *a, const float *b, int n);
 

@@ -161,6 +161,18 @@ How the wins happened, in order:
     Same caveat as IQ4_NL: no Q2_0 GGUF in v1 assets, so gates are synthetic
     (code mapping, fused-vs-dequant, matvec reference, C-vs-V, R8-vs-native,
     threaded agreement with tail rows), dev + `-prod`; no timing row.
+16. **SIMD attention score/P·V** (`vllm_attention_scores_f32`,
+    `vllm_attention_pv_f32`, plus 2-range sink/window forms, 2026-11-28):
+    the O(n·dim) parts of `attention_step` and `attention_step_window` now
+    use AVX2+FMA row dots and 16-lane P·V accumulation; the exact softmax
+    stays in V (no approximate exp in scoring). Local `tools/attn_bench.v`,
+    same host as the header, `-prod`: full n=512 76.7 -> 26-30 us (~2.6x),
+    full n=4096 586 -> 219-243 us (~2.5x); window n=512 38.4 -> 18.3 us
+    (~2.1x), window n=4096 44.2 -> 17.2 us (~2.6x). Numbers are kernel
+    timings, not a tok/s claim; end-to-end re-measure pending.
+    Also fixed a pre-existing `infer_test.v` compile error (optional
+    helper used `!` without a Result return), so the full
+    `v -prod -cc gcc test src/infer` suite is now 18/18 green.
 
 `tools/quality_gates.v` (host-only, fixed 70-token `wiki-alt` probe on
 Qwen3-0.6B-Q4_0, loaded host): PPL **39.176** on both serial and threaded

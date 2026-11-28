@@ -49,6 +49,8 @@ $if prod {
 	fn C.vllm_dot_f32(a &f32, b &f32, n int) f32
 	fn C.vllm_attention_scores_f32(q &f32, kd &f32, probs &f32, dim int, n int, scale f32) f32
 	fn C.vllm_attention_pv_f32(probs &f32, vd &f32, out &f32, dim int, n int)
+	fn C.vllm_attention_scores_2range_f32(q &f32, kd &f32, probs &f32, dim int, ns int, wstart int, n int, scale f32) f32
+	fn C.vllm_attention_pv_2range_f32(probs &f32, vd &f32, out &f32, dim int, ns int, wstart int, n int)
 	fn C.vllm_softmax_scaled_fast_f32(xs &f32, n int, scale f32)
 }
 
@@ -110,6 +112,77 @@ pub fn attention_pv_c(probs []f32, vd []f32, mut out []f32, dim int, n int) {
 	for i in 0 .. n {
 		base := i * dim
 		pi := probs[i]
+		for d in 0 .. dim {
+			out[d] += pi * vd[base + d]
+		}
+	}
+}
+
+// attention_scores_2range_c handles sink rows [0..ns) plus window rows
+// [wstart..n), packing scores into probs[0..ns + (n-wstart)].
+@[direct_array_access]
+pub fn attention_scores_2range_c(q []f32, kd []f32, mut probs []f32, dim int, ns int, wstart int, n int, scale f32) f32 {
+	$if prod {
+		if has_avx2() {
+			return C.vllm_attention_scores_2range_f32(q.data, kd.data, probs.data, dim, ns, wstart, n, scale)
+		}
+	}
+	mut m := f32(-1e30)
+	mut cnt := 0
+	for i in 0 .. ns {
+		base := i * dim
+		mut s := f32(0)
+		for d in 0 .. dim {
+			s += q[d] * kd[base + d]
+		}
+		s *= scale
+		probs[cnt] = s
+		if s > m {
+			m = s
+		}
+		cnt++
+	}
+	for i in wstart .. n {
+		base := i * dim
+		mut s := f32(0)
+		for d in 0 .. dim {
+			s += q[d] * kd[base + d]
+		}
+		s *= scale
+		probs[cnt] = s
+		if s > m {
+			m = s
+		}
+		cnt++
+	}
+	return m
+}
+
+// attention_pv_2range_c computes out over sinks then window rows.
+@[direct_array_access]
+pub fn attention_pv_2range_c(probs []f32, vd []f32, mut out []f32, dim int, ns int, wstart int, n int) {
+	$if prod {
+		if has_avx2() {
+			C.vllm_attention_pv_2range_f32(probs.data, vd.data, out.data, dim, ns, wstart, n)
+			return
+		}
+	}
+	for d in 0 .. dim {
+		out[d] = 0
+	}
+	mut p := 0
+	for i in 0 .. ns {
+		base := i * dim
+		pi := probs[p]
+		p++
+		for d in 0 .. dim {
+			out[d] += pi * vd[base + d]
+		}
+	}
+	for i in wstart .. n {
+		base := i * dim
+		pi := probs[p]
+		p++
 		for d in 0 .. dim {
 			out[d] += pi * vd[base + d]
 		}
