@@ -171,11 +171,14 @@ How the wins happened, in order:
     (~2.1x), window n=4096 44.2 -> 17.2 us (~2.6x). Numbers are kernel
     timings, not a tok/s claim. `VLLM_NO_ATTN_SIMD=1` disables just these
     kernels (all quantized matvec paths stay active) for A/B timing. One
-    paired long-probe run on Qwen3-0.6B-Q4_0 (~700-token context, same host,
-    loaded box): decode best 107 ms with attention SIMD vs 194 ms with
-    `VLLM_NO_ATTN_SIMD=1` (~1.8x); prefill timings were too noisy on this
-    host to quote. At short ctx decode stays ~48-50 ms (attention is
-    negligible there), so the gain is long-context-specific.
+    paired long-probe runs on Qwen3-0.6B-Q4_0, same host, loaded box:
+    ~700-token context decode best 107 ms with attention SIMD vs 194 ms
+    with `VLLM_NO_ATTN_SIMD=1` (~1.8x); a later four-run alternating
+    ~350-token probe gave 66/64 ms on vs 81/90 ms off (~1.3-1.4x).
+    Prefill timings were too noisy on this host to quote. At short ctx
+    decode stays ~48-50 ms (attention is negligible there), so the gain
+    is long-context-specific. A quiet-box re-measure is still required
+    before treating these as hardware numbers.
     Also fixed pre-existing compile errors in `infer_test.v` (optional
     helper used `!` without a Result return) and `tools/forward_bench.v`
     (`probe` declared immutable), so the full
@@ -629,14 +632,20 @@ same-model, same-box Python-side pair and the remaining V levers:
    exact `Qwen3-0.6B-Q4_0.gguf` file measured above — the llama.cpp
    binary row (~63 tok/s) is the stand-in until then.
 2. V levers: blocking/packing the weight layout at the layout level
-   (win 12 took the per-block overhead inside the current layout),
-   long-ctx attention-path work (SIMD score/softmax path),
-   prefill batching (serve is prefill-bound). Q6_K row-vector was
-   profile-gated OUT (bandwidth-bound head, hsum removal ~5% of its
-   body — measured no win). Fork-join, serve-path caches, and Q4
+   (win 12 took the per-block overhead inside the current layout) is
+   still open — this repo does not define the row-interleaved byte
+   layout, so no layout was invented. Long-ctx attention SIMD and
+   opt-in prefill batching (wins 16/17) are landed. Q6_K row-vector
+   was profile-gated OUT (bandwidth-bound head, hsum removal ~5% of
+   its body — measured no win). Fork-join, serve-path caches, and Q4
    row-vector kernels landed; host-side profiling against the
    16 ms/token llama line is the layer-split + attention-scaling
    data above.
 3. Serve path: measured since the serve-path round (`chat8` wall 1.5 s
    post-win-12, prefill-bound; steady-state decode is the bench row).
-   Remaining is prefill batching, not measurement.
+   Prefill batching landed as win 17; remaining is quiet-box
+   measurement, not another kernel.
+4. Real-weight validation for Q2_0 and IQ4_NL: no GGUF with either
+   quant type ships in `models/`, so correctness stays synthetic
+   (codebook/dot/matvec/C-vs-V/threaded agreement) and no timing row
+   is claimed. This is BLOCKED on a supplied fixture, not on code.
