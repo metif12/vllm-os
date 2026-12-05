@@ -9,12 +9,12 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 PROFILE="${1:-host-release}"
 cd "$ROOT"
 case "$PROFILE" in
-  host-debug)   v -cc gcc -g -o server src ;;
-  host-release) v -prod -cc gcc -o server src ;;
-  host-minimal) VLLM_NO_SIMD=1 v -cc gcc -cflags "-Os" -o server src ;;
-  qemu)         v -prod -cc gcc -o server src; echo 'run ./scripts/qemu_test.sh next' ;;
+  host-debug)   v -cc gcc -g -o server . ;;
+  host-release) v -prod -cc gcc -o server . ;;
+  host-minimal) VLLM_NO_SIMD=1 v -cc gcc -cflags "-Os" -o server . ;;
+  qemu)         v -prod -cc gcc -o server .; echo 'run ./scripts/qemu_test.sh next' ;;
   bare-metal)
     echo 'experimental: freestanding kernel-port build'
-    v -prod -gc none -freestanding -cc gcc -o kernel/vinix-mini.elf src ;;
+    v -prod -gc none -freestanding -cc gcc -o kernel/vinix-mini.elf . ;;
   *) echo "unknown profile: $PROFILE (host-debug|host-release|host-minimal|qemu|bare-metal)" >&2; exit 2 ;;
 esac

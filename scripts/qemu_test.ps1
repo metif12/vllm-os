@@ -44,7 +44,7 @@ try {
   if (-not $existing) {
     if (-not (Test-Path "$root/server.exe")) {
       Write-Output 'building server.exe (gcc -prod) ...'
-      & v -prod -cc gcc -o server.exe src
+      & v -prod -cc gcc -o server.exe .
       if ($LASTEXITCODE -ne 0) { exit 2 }
     }
     Write-Output "starting host server on :$Port ..."

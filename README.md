@@ -75,7 +75,7 @@ ROADMAP.md            # phased plan with exit criteria
 ## Quick start (host, no QEMU yet)
 
 ```sh
-v run src --model models/qwen3-1.7b-q4_k_m.gguf --port 8000
+v run . --model models/qwen3-1.7b-q4_k_m.gguf --port 8000
 curl localhost:8000/v1/models
 curl -N localhost:8000/v1/chat/completions -H 'Content-Type: application/json' \
   -d '{"model":"qwen3-1.7b","messages":[{"role":"user","content":"hi"}]}'
@@ -91,7 +91,7 @@ Copy `vllm.example.json` to `vllm.json` and pass `--config`
 files valid; BOM tolerated):
 
 ```sh
-v -prod -cc gcc -o server src
+v -prod -cc gcc -o server .
 ./server --config vllm.json
 ./server --config vllm.json --port 9000
 VLLM_PRESET=creative VLLM_PORT=9000 ./server --config vllm.json
@@ -134,7 +134,7 @@ See `qemu/README.md`. Requires `qemu-system-x86_64` on PATH.
 Windows: `winget install -e --id SoftwareFreedomConservancy.QEMU`.
 
 ```sh
-v -o server.exe src
+v -o server.exe .
 ./scripts/qemu_test.ps1
 ```
 

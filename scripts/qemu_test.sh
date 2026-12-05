@@ -39,7 +39,7 @@ if wait_port localhost 8; then
 else
   if [ ! -x "$ROOT/server" ]; then
     echo "building server (gcc -prod) ..."
-    v -prod -cc gcc -o server src || exit 2
+    v -prod -cc gcc -o server . || exit 2
   fi
   echo "starting host server on :$PORT ..."
   rm -f "$LOG"

@@ -12,11 +12,11 @@ runtime dispatch) and strips asserts. Non-prod builds are pure V.
 
 | profile | command | binary | when |
 |---|---|---|---|
-| `host-debug` | `v -cc gcc -g -o server src` | ~1.1 MB + asserts | fast iteration; no C layer linked |
-| `host-release` | `v -prod -cc gcc -o server src` | ~1.27 MB | default: portable AND fastest (SIMD dispatched) |
-| `host-minimal` | `v -cc gcc -cflags "-Os" -o server src` | ~1.11 MB | no C layer, asserts on; auditability over speed (~+4 ms p50) |
+| `host-debug` | `v -cc gcc -g -o server .` | ~1.1 MB + asserts | fast iteration; no C layer linked |
+| `host-release` | `v -prod -cc gcc -o server .` | ~1.27 MB | default: portable AND fastest (SIMD dispatched) |
+| `host-minimal` | `v -cc gcc -cflags "-Os" -o server .` | ~1.11 MB | no C layer, asserts on; auditability over speed (~+4 ms p50) |
 | `qemu` | release build, then guest test | — | `run ./scripts/qemu_test.ps1 next` |
-| `bare-metal` | `v -prod -gc none -freestanding -cc gcc -o kernel/vinix-mini.elf src` | elf | experimental freestanding kernel-port |
+| `bare-metal` | `v -prod -gc none -freestanding -cc gcc -o kernel/vinix-mini.elf .` | elf | experimental freestanding kernel-port |
 
 ```sh
 sh scripts/build.sh host-release  # linux/mac (mirrors the table)
@@ -54,7 +54,7 @@ Note the golden test resolves the exact case-sensitive filename
 ## Host run (no weights needed)
 
 ```sh
-v -prod -cc gcc run src --model models/qwen3-1.7b-q4_k_m.gguf --port 8000
+v -prod -cc gcc run . --model models/qwen3-1.7b-q4_k_m.gguf --port 8000
 ```
 
 Missing weights file -> stub mode: the API is live, generations are
@@ -71,7 +71,7 @@ Needs `qemu-system-x86_64` on PATH
 (`winget install -e --id SoftwareFreedomConservancy.QEMU`).
 
 ```powershell
-v -prod -cc gcc -o server.exe src
+v -prod -cc gcc -o server.exe .
 .\scripts\qemu_test.ps1 [-Port 8000]
 ```
 

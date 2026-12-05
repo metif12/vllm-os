@@ -25,8 +25,8 @@ import os
 // the vlang/v issue). The attributes already cover SIMD.
 
 $if prod {
-	#flag -I @VMODROOT/src/infer
-	#flag @VMODROOT/src/infer/vllm_kernels.c
+	#flag -I @VMODROOT/infer
+	#flag @VMODROOT/infer/vllm_kernels.c
 	#include "vllm_kernels.h"
 
 	fn C.vllm_has_avx2() int

@@ -271,7 +271,7 @@ def run_forward(model, tokens, outdir, section):
                                              else ""))
     section("build forward bench")
     code, out = run(["v", "-prod", "-cc", "gcc", "-path",
-                     "src|@vlib|@vmodules", "-o", exe,
+                     ".|@vlib|@vmodules", "-o", exe,
                      os.path.join("tools", "forward_bench.v")])
     if code != 0 or not os.path.exists(exe):
         print("forward bench build failed:\n" + out[-3000:])

@@ -21,7 +21,7 @@ OUT ?= vllm-os.iso
 WORK ?= build/image-work
 EXTRA ?= build/image-extra
 
-SRC_V := $(shell find src tools kernel/init \( -name '*.v' -o -name '*.c' -o -name '*.h' \) | sort)
+SRC_V := $(shell find api cfg formats infer main.v tools kernel/init \( -name '*.v' -o -name '*.c' -o -name '*.h' \) | sort)
 
 .PHONY: image clean-image
 
@@ -29,7 +29,7 @@ image: $(OUT)
 
 $(OUT): $(KERNEL) $(MODEL) $(TOKENIZER) $(SRC_V) kernel/init/build-image.sh GNUmakefile
 	mkdir -p $(EXTRA)/sbin $(EXTRA)/models
-	$(V) -prod -cc gcc -path "src|@vlib|@vmodules" -cflags '-static' -o $(EXTRA)/sbin/vllm src
+	$(V) -prod -cc gcc -path ".|@vlib|@vmodules" -cflags '-static' -o $(EXTRA)/sbin/vllm .
 	chmod 755 $(EXTRA)/sbin/vllm
 	cp $(MODEL) $(EXTRA)/models/model.gguf
 	cp $(TOKENIZER) $(EXTRA)/models/tokenizer.json

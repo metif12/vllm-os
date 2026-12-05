@@ -24,7 +24,7 @@ module main
 // NOTE: print/println only, no string interpolation — same release-V -prod
 // cgen quirk as tools/forward_bench.v in small module-main binaries.
 import infer
-import json
+import json2
 import os
 import runtime
 
@@ -322,7 +322,7 @@ fn main() {
 	println(ppl.str())
 
 	if baseline_out != '' {
-		os.write_file(baseline_out, json.encode(steps)) or { panic(err) }
+		os.write_file(baseline_out, json2.encode(steps, escape_unicode: true, time_as_unix: true)) or { panic(err) }
 		print('baseline_written=')
 		println(baseline_out)
 	}
@@ -332,7 +332,7 @@ fn main() {
 		println('[quality] reading baseline')
 		raw := os.read_file(baseline_path) or { panic(err) }
 		println('[quality] decoding baseline')
-		base := json.decode([]DistStep, raw) or { panic(err) }
+		base := json2.decode[[]DistStep](raw) or { panic(err) }
 		println('[quality] comparing')
 		met := compare(steps, base)
 		println('[quality] compare done')
