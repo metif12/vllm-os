@@ -161,6 +161,39 @@ How the wins happened, in order:
     Same caveat as IQ4_NL: no Q2_0 GGUF in v1 assets, so gates are synthetic
     (code mapping, fused-vs-dequant, matvec reference, C-vs-V, R8-vs-native,
     threaded agreement with tail rows), dev + `-prod`; no timing row.
+16. **SIMD attention score/P·V** (`vllm_attention_scores_f32`,
+    `vllm_attention_pv_f32`, plus 2-range sink/window forms, 2026-11-28):
+    the O(n·dim) parts of `attention_step` and `attention_step_window` now
+    use AVX2+FMA row dots and 16-lane P·V accumulation; the exact softmax
+    stays in V (no approximate exp in scoring). Local `tools/attn_bench.v`,
+    same host as the header, `-prod`: full n=512 76.7 -> 26-30 us (~2.6x),
+    full n=4096 586 -> 219-243 us (~2.5x); window n=512 38.4 -> 18.3 us
+    (~2.1x), window n=4096 44.2 -> 17.2 us (~2.6x). Numbers are kernel
+    timings, not a tok/s claim. `VLLM_NO_ATTN_SIMD=1` disables just these
+    kernels (all quantized matvec paths stay active) for A/B timing. One
+    paired long-probe runs on Qwen3-0.6B-Q4_0, same host, loaded box:
+    ~700-token context decode best 107 ms with attention SIMD vs 194 ms
+    with `VLLM_NO_ATTN_SIMD=1` (~1.8x); a later four-run alternating
+    ~350-token probe gave 66/64 ms on vs 81/90 ms off (~1.3-1.4x).
+    Prefill timings were too noisy on this host to quote. At short ctx
+    decode stays ~48-50 ms (attention is negligible there), so the gain
+    is long-context-specific. A quiet-box re-measure is still required
+    before treating these as hardware numbers.
+    Also fixed pre-existing compile errors in `infer_test.v` (optional
+    helper used `!` without a Result return) and `tools/forward_bench.v`
+    (`probe` declared immutable), so the full
+    `v -prod -cc gcc test src/infer` suite is now 18/18 green and the
+    forward probe builds again.
+17. **Batched prefill** (`VLLM_PREFILL_BATCH=1`, opt-in, 2026-11-29): prompt
+    tokens are fed in blocks of 8 through the shared-weight Q4_0 batched
+    matvec kernels, with q/k/v and gate/up projections forked across the
+    worker pool (the serial path is unchanged). Unsupported layer quant
+    types fall back to `decode_step`. Attention/RoPE stay sequential, so
+    causal positions and greedy tokens are unchanged. Paired
+    `tools/forward_bench.v` runs on Qwen3-0.6B-Q4_0 (~140-token probe,
+    loaded host): prefill 15.8 -> 13.3 s and 26.7 -> 17.7 s (1.2-1.5x).
+    Short prompts stay ~2-3 ms either way. `tools/infer_smoke.v` token ids
+    match the serial path for short and multi-block prompts.
 
 `tools/quality_gates.v` (host-only, fixed 70-token `wiki-alt` probe on
 Qwen3-0.6B-Q4_0, loaded host): PPL **39.176** on both serial and threaded
@@ -599,14 +632,20 @@ same-model, same-box Python-side pair and the remaining V levers:
    exact `Qwen3-0.6B-Q4_0.gguf` file measured above — the llama.cpp
    binary row (~63 tok/s) is the stand-in until then.
 2. V levers: blocking/packing the weight layout at the layout level
-   (win 12 took the per-block overhead inside the current layout),
-   long-ctx attention-path work (SIMD score/softmax path),
-   prefill batching (serve is prefill-bound). Q6_K row-vector was
-   profile-gated OUT (bandwidth-bound head, hsum removal ~5% of its
-   body — measured no win). Fork-join, serve-path caches, and Q4
+   (win 12 took the per-block overhead inside the current layout) is
+   still open — this repo does not define the row-interleaved byte
+   layout, so no layout was invented. Long-ctx attention SIMD and
+   opt-in prefill batching (wins 16/17) are landed. Q6_K row-vector
+   was profile-gated OUT (bandwidth-bound head, hsum removal ~5% of
+   its body — measured no win). Fork-join, serve-path caches, and Q4
    row-vector kernels landed; host-side profiling against the
    16 ms/token llama line is the layer-split + attention-scaling
    data above.
 3. Serve path: measured since the serve-path round (`chat8` wall 1.5 s
    post-win-12, prefill-bound; steady-state decode is the bench row).
-   Remaining is prefill batching, not measurement.
+   Prefill batching landed as win 17; remaining is quiet-box
+   measurement, not another kernel.
+4. Real-weight validation for Q2_0 and IQ4_NL: no GGUF with either
+   quant type ships in `models/`, so correctness stays synthetic
+   (codebook/dot/matvec/C-vs-V/threaded agreement) and no timing row
+   is claimed. This is BLOCKED on a supplied fixture, not on code.

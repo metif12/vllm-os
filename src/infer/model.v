@@ -266,10 +266,7 @@ fn (m Model) generate_real_cached(ids []int, max_tokens int, sp SampleParams) !s
 			pc.copy_into(mut f, cached)!
 		}
 	}
-	for i in cached .. ids.len {
-		embed_gather(m.blob, m.gguf, m.cfg.hidden, ids[i], mut f.hidden)!
-		f.decode_step()!
-	}
+	f.prefill(ids[cached..], m.blob)!
 	if m.prefix != unsafe { nil } && cached == 0 {
 		mut pc := m.prefix
 		pc.store(ids, ids.len, &f)!
@@ -324,10 +321,7 @@ fn (m Model) generate_pld(ids []int, max_tokens int, sp SampleParams) !string {
 	f.attn_window = m.attn_window
 	f.attn_sinks = m.attn_sinks
 	// Prefill: feed the prompt, leaving f.logits at the first answer position.
-	for id in ids {
-		embed_gather(m.blob, m.gguf, m.cfg.hidden, id, mut f.hidden)!
-		f.decode_step()!
-	}
+	f.prefill(ids, m.blob)!
 	eos := m.gguf.kv['tokenizer.ggml.eos_token_id'].int()
 	mut out := []int{cap: max_tokens}
 	mut controller := new_pld_controller(m.pld, ids)

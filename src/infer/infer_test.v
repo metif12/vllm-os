@@ -188,7 +188,7 @@ fn test_weights_dir_handles_both_separators() {
 // BPE golden vectors: exact llama.cpp parity on general text (spaces,
 // punctuation, digits, newlines, contractions, unicode). The sidecar
 // tokenizer.json is gitignored like the weights; skip when absent.
-fn bpe_test_tok() ?Bpe {
+fn bpe_test_tok() !Bpe {
 	for c in ['models/tokenizer.json', '../models/tokenizer.json', '../../models/tokenizer.json'] {
 		if os.exists(c) {
 			return load_bpe(c)!
@@ -200,7 +200,7 @@ fn bpe_test_tok() ?Bpe {
 			return load_bpe(p)!
 		}
 	}
-	return none
+	return error('tokenizer.json not found; skipping BPE golden tests')
 }
 
 fn test_bpe_encode_matches_llama() {
@@ -239,8 +239,8 @@ fn test_bpe_encode_matches_llama() {
 
 fn test_bpe_decode_roundtrip() {
 	b := bpe_test_tok() or { return }
-	cases := ['Hi', 'Hello world', 'Hello, world!', 'price: $19.99', 'café', 'line1\nline2',
-		'x=1;y=2', "don't stop", '100%']
+	cases := ['Hi', 'Hello world', 'Hello, world!', 'price: $19.99', 'café', 'line1\nline2', 'x=1;y=2',
+		"don't stop", '100%']
 	for text in cases {
 		assert b.decode(b.encode(text)) == text, 'roundtrip failed for ${text}'
 	}

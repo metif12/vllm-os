@@ -33,10 +33,7 @@ fn main() {
 	blob := if m.blob.len > 0 { m.blob } else { infer.load_model_blob(weights) or { panic(err) } }
 	mut f := infer.new_forward_ctx(m.cfg, m.gguf, blob) or { panic(err) }
 	ids := m.tok.encode(prompt)
-	for id in ids {
-		infer.embed_gather(blob, m.gguf, m.cfg.hidden, id, mut f.hidden) or { panic(err) }
-		f.decode_step() or { panic(err) }
-	}
+	f.prefill(ids, blob) or { panic(err) }
 	mut out := []int{}
 	for _ in 0 .. n {
 		mut work := f.logits.clone()
