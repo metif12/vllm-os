@@ -530,35 +530,35 @@ record; the forward row is the one to quote for model speed:
 ## CI-tracked numbers (auto-updated, do not edit by hand)
 
 <!-- PERF-CI-START -->
-_Updated 2026-12-07T12:59:06+0000 from `0db2770` on Linux (`AMD EPYC 9V74 80-Core Processor`, 4 cores, 15.6 GB RAM, V V 0.5.2 7647ce1, gcc gcc (Ubuntu 15.2.0-16ubuntu1) 15.2.0) ([workflow run](https://github.com/metif12/vllm-os/actions/runs/47825601077))._
+_Updated 2026-12-14T18:54:04+0000 from `ede3398` on Linux (`AMD EPYC 9V45 96-Core Processor`, 4 cores, 15.6 GB RAM, V V 0.5.2 7647ce1, gcc gcc (Ubuntu 15.2.0-16ubuntu1) 15.2.0) ([workflow run](https://github.com/metif12/vllm-os/actions/runs/49365792395))._
 
 _Runner hardware varies between runs: these rows track regressions on CI, they do NOT replace the curated tables above and must not be quoted as machine numbers._
 
 | suite | bench | best | unit | detail |
 |---|---|---|---|---|
-| forward | decode pure-v | 878 | ms/token | range 878-882 over 5 tokens |
-| forward | decode serial | 59 | ms/token | range 59-60 over 5 tokens |
-| forward | decode threaded | 40 | ms/token | range 40-41 over 5 tokens |
-| forward | prefill 2tok pure-v | 1760 | ms |  |
-| forward | prefill 2tok serial | 120 | ms |  |
-| forward | prefill 2tok threaded | 80 | ms |  |
-| v | q4 fused C x20x2048blocks | 128 | us | acc=831.0002 [best of 2] |
-| v | q4 materialize x20x2048blocks | 5155 | us | acc=830.99646 [best of 2] |
-| v | v matvec 2048x6144 x3 c-kernel | 7 | ms | (avx2=1) [best of 2] |
-| v | v matvec 2048x6144 x3 naive | 18 | ms | [best of 2] |
-| v | v matvec 2048x6144 x3 parallel-2 | 4 | ms | (avx2=1) [best of 2] |
-| v | v matvec 2048x6144 x3 parallel-4 | 3 | ms | (avx2=1) [best of 2] |
-| v | v matvec 2048x6144 x3 parallel-8 | 4 | ms | (avx2=1) [best of 2] |
-| v | v matvec 256x512 x20 blocked | 832 | us | [best of 2] |
-| v | v matvec 256x512 x20 c-kernel | 144 | us | (avx2=1) [best of 2] |
-| v | v matvec 256x512 x20 naive | 1013 | us | [best of 2] |
-| v | v sample 151936-logit x20 exact | 14 | ms | [best of 2] |
-| v | v sample 151936-logit x20 fast | 6 | ms | [best of 2] |
-| v | v sample 64-logit x20k exact | 33 | ms | [best of 2] |
+| forward | decode pure-v | 613 | ms/token | range 613-646 over 5 tokens |
+| forward | decode serial | 41 | ms/token | range 41-61 over 5 tokens |
+| forward | decode threaded | 28 | ms/token | range 28-32 over 5 tokens |
+| forward | prefill 2tok pure-v | 1251 | ms |  |
+| forward | prefill 2tok serial | 84 | ms |  |
+| forward | prefill 2tok threaded | 58 | ms |  |
+| v | q4 fused C x20x2048blocks | 92 | us | acc=831.0002 [best of 2] |
+| v | q4 materialize x20x2048blocks | 3530 | us | acc=830.99646 [best of 2] |
+| v | v matvec 2048x6144 x3 c-kernel | 4 | ms | (avx2=1) [best of 2] |
+| v | v matvec 2048x6144 x3 naive | 13 | ms | [best of 2] |
+| v | v matvec 2048x6144 x3 parallel-2 | 2 | ms | (avx2=1) [best of 2] |
+| v | v matvec 2048x6144 x3 parallel-4 | 2 | ms | (avx2=1) [best of 2] |
+| v | v matvec 2048x6144 x3 parallel-8 | 2 | ms | (avx2=1) [best of 2] |
+| v | v matvec 256x512 x20 blocked | 446 | us | [best of 2] |
+| v | v matvec 256x512 x20 c-kernel | 114 | us | (avx2=1) [best of 2] |
+| v | v matvec 256x512 x20 naive | 801 | us | [best of 2] |
+| v | v sample 151936-logit x20 exact | 11 | ms | [best of 2] |
+| v | v sample 151936-logit x20 fast | 4 | ms | [best of 2] |
+| v | v sample 64-logit x20k exact | 27 | ms | [best of 2] |
 | numpy | matvec 2048x6144 x3 | 2 | ms | [best of 2] |
-| numpy | matvec 256x512 x20 | 142 | us | [best of 2] |
-| numpy | sample 151936-logit x20 | 56 | ms | [best of 2] |
-| numpy | sample 64-logit x20k | 420 | ms | [best of 2] |
+| numpy | matvec 256x512 x20 | 106 | us | [best of 2] |
+| numpy | sample 151936-logit x20 | 25 | ms | [best of 2] |
+| numpy | sample 64-logit x20k | 286 | ms | [best of 2] |
 <!-- PERF-CI-END -->
 
 ## Per-token resource budget, Qwen3-1.7B (analytic, exact math)
